@@ -1,0 +1,96 @@
+name: Compilar e testar
+
+# Compila o shadPS4 com o modo integrado, com os mesmos passos do shadPS4 oficial (.github/workflows/build.yml deles no commit
+# de BASE), e testa o resultado com um programa nosso, sem nada da Sony e sem jogo de ninguém.
+on:
+  workflow_dispatch:
+    inputs:
+      compilacao:
+        description: Só testar o emulador de uma compilação que já terminou (número da execução)
+        default: ''
+  push:
+    branches: [principal]
+    paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/compilar.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: compilar-${{ inputs.compilacao || 'nova' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Windows
+    if: ${{ !inputs.compilacao }}
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Baixar o shadPS4 e pôr o modo integrado
+        run: |
+          git config --global core.longpaths true
+          git clone -q --filter=blob:none https://github.com/shadps4-emu/shadPS4 shadps4
+          cd shadps4 && git checkout -q "$(cat ../ar/BASE)" && git log -1 --format='%H %cd'
+          git submodule update -q --init --recursive --depth 1 --jobs 8
+          python ../ar/aplicar.py . && git diff --stat
+      - uses: hendrikmuhs/ccache-action@v1.2.21
+        with: { append-timestamp: false, key: "win-${{ hashFiles('ar/BASE') }}-${{ github.run_id }}", restore-keys: "win-${{ hashFiles('ar/BASE') }}" }
+      - name: Usar o clang do Visual Studio
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $bin = Join-Path $vs 'VC\Tools\Llvm\x64\bin'
+          & (Join-Path $bin 'clang-cl.exe') --version
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "CLANG_CL=$((Join-Path $bin 'clang-cl.exe') -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Compilar
+        shell: pwsh
+        run: |
+          cmake --fresh -G Ninja -S shadps4 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_C_COMPILER="$env:CLANG_CL" -DCMAKE_CXX_COMPILER="$env:CLANG_CL" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
+      - name: Montar o pacote
+        run: |
+          # o emulador leva junto as nossas mudanças e a licença (GPL-2.0)
+          mkdir -p pronto/codigo-advanceretro && cp build/shadPS4.exe pronto/ && cp -r shadps4/LICENSES shadps4/LICENSE pronto/
+          cp -r ar/{BASE,aplicar.py,src,README.md,LICENSE} pronto/codigo-advanceretro/
+          printf '{ "emu": "shadps4", "proto": 1, "base": "0.22.0", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
+          cat pronto/advanceretro-integrado.json; ls -la pronto; sha256sum pronto/shadPS4.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: AdvanceRetro-PS4, path: pronto, if-no-files-found: error }
+
+  linux:
+    name: Linux
+    if: ${{ !inputs.compilacao }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Baixar o shadPS4 e pôr o modo integrado
+        run: |
+          git clone -q --filter=blob:none https://github.com/shadps4-emu/shadPS4 shadps4
+          cd shadps4 && git checkout -q "$(cat ../ar/BASE)" && git submodule update -q --init --recursive --depth 1 --jobs 8
+          python3 ../ar/aplicar.py .
+          sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev libxext-dev libwayland-dev libdecor-0-dev libxkbcommon-dev libglfw3-dev libgles2-mesa-dev clang-19 lld-19 mold build-essential libasound2-dev libpulse-dev libopenal-dev libudev-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev ninja-build > /dev/null
+      - uses: hendrikmuhs/ccache-action@v1.2.21
+        with: { append-timestamp: false, key: "lin-${{ hashFiles('ar/BASE') }}-${{ github.run_id }}", restore-keys: "lin-${{ hashFiles('ar/BASE') }}" }
+      - name: Compilar
+        run: |
+          cmake --fresh -G Ninja -S shadps4 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold" -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build --parallel $(nproc) && ls -la build/shadps4
+      - name: Montar o programa de teste
+        run: |
+          mkdir oo && cd oo && git clone -q --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain tc && git clone -q --depth 1 https://github.com/OpenOrbis/create-fself
+          sudo ln -sf "$(which clang-19)" /usr/local/bin/clang; sudo ln -sf "$(which ld.lld-19)" /usr/local/bin/ld.lld; cd .. && sh ar/teste/jogo/montar.sh "$PWD/oo" "$PWD/jogo"
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: build/shadps4, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: Teste-do-PS4, path: jogo, if-no-files-found: error }
