@@ -140,6 +140,11 @@ jobs:
           roda teclas teclas
           roda pausado pausado
           roda queda queda
+          IGNORA=1 roda sem-texto pausado
+          SAVES=1 roda com-saves pausado
+          PRIORIDADE=1 roda prioridade pausado
+          COM_PLACA=1 roda com-placa pausado
+          IGNORA=1 SAVES=1 PRIORIDADE=1 COM_PLACA=1 roda como-o-app pausado
           roda trancado trancado
           exit $falhou
       - uses: actions/upload-artifact@v4

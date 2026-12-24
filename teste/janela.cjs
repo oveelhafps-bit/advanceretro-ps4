@@ -2,6 +2,7 @@
 // livre de teste/jogo ("Teste do PS4"): azul = sem save, verde = achou o save, vermelho = X apertado, amarelo = OPTIONS
 // (grava o save); o quadrado branco anda com o direcional. Variáveis:
 //   SHADPS4 = o programa compilado; JOGO = pasta do "Teste do PS4"; SAIDA = pasta das fotos
+//   IGNORA, SAVES, PRIORIDADE = 1: abre como o app abre
 //   MODO = teclas | pausado | queda | trancado (testes curtos)
 // Linux: xvfb-run -a -s "-screen 0 1000x640x24" electron --no-sandbox teste/janela.cjs (pede imagemagick e xdotool)
 // Windows: electron teste\janela.cjs. O teste escreve na pasta "user" ao lado do programa: use uma cópia.
@@ -51,8 +52,11 @@ app.whenReady().then(async () => {
   const parent = w.getNativeWindowHandle().readUInt32LE(0); console.log('janela', parent, s.address);
   let jogo = path.join(JOGO, 'eboot.bin');
   if (MODO === 'trancado') { const d = path.join(SAIDA, 'trancado'); fs.mkdirSync(d, { recursive: true }); jogo = path.join(d, 'eboot.bin'); fs.writeFileSync(jogo, crypto.randomBytes(5000)); }
+  // como o app faz: sem saída de texto (IGNORA), com saves já na pasta (SAVES) e com prioridade alta (PRIORIDADE)
+  if (process.env.SAVES) { const d = path.join(USER, 'home', '1000', 'savedata', 'ADVR00001', 'AUTO'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'DADOS.BIN'), 'um'); }
   const p = spawn(SHADPS4, ['--ar-ipc', s.address, ...(process.env.SOLTO ? [] : ['--ar-parent', String(parent)]), '--game', jogo],
-    { cwd: PASTA, env: { ...process.env, AR_IPC_TOKEN: s.token, SDL_VIDEODRIVER: WIN ? 'windows' : 'x11' }, stdio: ['ignore', fs.openSync(path.join(SAIDA, 'saida.txt'), 'w'), fs.openSync(path.join(SAIDA, 'erros.txt'), 'w')] });
+    { cwd: PASTA, env: { ...process.env, AR_IPC_TOKEN: s.token, SDL_VIDEODRIVER: WIN ? 'windows' : 'x11' }, stdio: process.env.IGNORA ? 'ignore' : ['ignore', fs.openSync(path.join(SAIDA, 'saida.txt'), 'w'), fs.openSync(path.join(SAIDA, 'erros.txt'), 'w')] });
+  if (process.env.PRIORIDADE) os.setPriority(p.pid, os.constants.priority.PRIORITY_HIGH);
   let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
   const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
   const h = await Promise.race([s.ready, sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'shadps4' && h.proto === 1, JSON.stringify(h));
