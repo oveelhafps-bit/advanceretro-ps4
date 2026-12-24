@@ -41,6 +41,20 @@ GANCHOS = [
     ('src/core/signals.cpp', '        LOG_CRITICAL(Debug, "Unhandled Exception code {:#x} at {}", code, address);\n',
      '        LOG_CRITICAL(Debug, "Unhandled Exception code {:#x} at {}", code, address);\n'
      '        AdvanceRetro::ReportCrash("O emulador de PS4 parou por um erro neste jogo.");\n'),
+    # os dois motivos mais comuns de não abrir num PC mais simples: pouca memória e placa de vídeo antiga
+    ('src/core/kernel/address_space.cpp', '#include "common/assert.h"\n', INC + '#include "common/assert.h"\n'),
+    ('src/core/kernel/address_space.cpp', '        ASSERT_MSG(backing_handle, "{}", Common::GetLastErrorMsg());\n',
+     '        if (!backing_handle) {\n            AdvanceRetro::ReportCrash("Falta memória livre no PC para abrir este jogo.");\n        }\n'
+     '        ASSERT_MSG(backing_handle, "{}", Common::GetLastErrorMsg());\n'),
+    ('src/video_core/renderer_vulkan/vk_platform.cpp', '#include "common/assert.h"\n', INC + '#include "common/assert.h"\n'),
+    ('src/video_core/renderer_vulkan/vk_platform.cpp', '    ASSERT_MSG(instance_result == vk::Result::eSuccess, "Failed to create instance: {}",\n',
+     '    if (instance_result != vk::Result::eSuccess) {\n        AdvanceRetro::ReportCrash("Nenhuma placa de vídeo com Vulkan foi encontrada.");\n    }\n' + '    ASSERT_MSG(instance_result == vk::Result::eSuccess, "Failed to create instance: {}",\n'),
+    ('src/video_core/renderer_vulkan/vk_instance.cpp', '#include "video_core/renderer_vulkan/vk_instance.h"\n', INC + '#include "video_core/renderer_vulkan/vk_instance.h"\n'),
+    ('src/video_core/renderer_vulkan/vk_instance.cpp', '    ASSERT_MSG(num_physical_devices > 0, "No physical devices found");\n',
+     '    if (num_physical_devices == 0) {\n        AdvanceRetro::ReportCrash("Nenhuma placa de vídeo com Vulkan foi encontrada.");\n    }\n'
+     '    ASSERT_MSG(num_physical_devices > 0, "No physical devices found");\n'),
+    ('src/video_core/renderer_vulkan/vk_instance.cpp', '    CreateDevice();\n    CollectPhysicalMemoryInfo();\n',
+     '    if (!CreateDevice()) {\n        AdvanceRetro::ReportCrash("A placa de vídeo não tem tudo o que o PS4 pede do Vulkan.");\n    }\n    CollectPhysicalMemoryInfo();\n'),
     ('src/emulator.cpp', '#include "common/assert.h"\n', INC + '#include "common/assert.h"\n'),
     ('src/emulator.cpp', '            LOG_CRITICAL(Loader, "kern_execve failed for {}: {}", guest_eboot_path, exec_error);\n',
      '            LOG_CRITICAL(Loader, "kern_execve failed for {}: {}", guest_eboot_path, exec_error);\n'
