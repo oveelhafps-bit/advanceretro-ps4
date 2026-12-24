@@ -78,13 +78,14 @@ app.whenReady().then(async () => {
   if (MODO === 'teclas') {
     clica(1); await sleep(800);
     for (const [k, f] of [['Escape', e => e.ev === 'escape'], ['F3', e => e.key === 'F3'], ['F11', e => e.key === 'F11']]) { const n = evs.length; tecla(k); ok('tecla ' + k + ' chega ao app', await ate(() => evs.slice(n).find(f), 3000)); }
-    // a foto sai com a tecla ainda apertada
+    // a foto sai com a tecla ainda apertada. O PowerShell roda solto: com a janela do app parada à espera dele, o Windows
+    // também segura o teclado da janela do jogo, que é filha dela
     const segurando = async (k, n) => { if (WIN) { const t = spawn('powershell', ['-NoProfile', '-Command', `Add-Type -Name U -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);'; $s=[byte][M.U]::MapVirtualKey(${VK[k]},0); [M.U]::keybd_event(${VK[k]},$s,0,[UIntPtr]::Zero); Start-Sleep 9; [M.U]::keybd_event(${VK[k]},$s,2,[UIntPtr]::Zero)`]); await sleep(4000); const r = fundo(n); await new Promise(x => t.on('exit', x)); return r; }
       execFileSync('xdotool', ['keydown', k]); await sleep(1500); const r = fundo(n); execFileSync('xdotool', ['keyup', k]); return r; };
     c = await segurando('k', '2-k'); ok('K é o X do jogo', c.startsWith('vermelho'), c);
     teclas('q'); ok('troca as teclas na hora', (await ack('pads')) === 'ack'); await sleep(500);
     c = await segurando('k', '3-k-trocado'); ok('K não é mais o X', !c.startsWith('vermelho'), c); c = await segurando('q', '4-q'); ok('Q agora é o X', c.startsWith('vermelho'), c);
-    tecla('Return', 400); await sleep(2500); c = fundo('5-salvou'); ok('OPTIONS grava o save', /^(verde|amarelo)/.test(c), c);
+    await segurando('Return', '5-salvando'); await sleep(1500); c = fundo('5-salvou'); ok('OPTIONS grava o save', /^(verde|amarelo)/.test(c), c);
     const n = evs.length; clica(2); ok('clique duplo vale F11', await ate(() => evs.slice(n).find(e => e.key === 'F11'), 3000));
     ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu);
   } else if (MODO === 'pausado') {
