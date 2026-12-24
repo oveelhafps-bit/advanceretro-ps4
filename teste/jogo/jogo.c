@@ -4,6 +4,7 @@
 // "Teste do PS4": um programa livre para conferir o emulador, sem nada da Sony. A cor da tela conta o que aconteceu:
 //   azul: abriu sem save        verde: abriu com save
 //   vermelho: X (✕) apertado    amarelo: OPTIONS apertado (também grava o save)
+// O quadrado preto é do jogador 2 e só aparece quando ele entra.
 // O quadrado branco anda com o direcional ou o analógico esquerdo, e a barra de cima anda sozinha (mostra que não travou).
 #include <stdint.h>
 
@@ -28,9 +29,11 @@ int sceVideoOutAddFlipEvent(void *, int, void *);
 int sceVideoOutSubmitFlip(int, int, uint32_t, int64_t);
 int sceUserServiceInitialize(void *);
 int sceUserServiceGetInitialUser(int *);
+int sceUserServiceGetLoginUserIdList(int *);
 int scePadInit(void);
 int scePadOpen(int, int, int, const void *);
 int scePadReadState(int, void *);
+int scePadGetHandle(int, int, int);
 int sceAudioOutInit(void);
 int sceAudioOutOpen(int, int, int, uint32_t, uint32_t, uint32_t);
 int sceAudioOutOutput(int, const void *);
@@ -61,7 +64,7 @@ void principal(void) {
 	static uint8_t atributo[64], evento[64];
 	void *mem = 0, *telas[2], *fila = 0, *linha = 0;
 	int64_t fisica = 0, quadro = 0;
-	int video, usuario = 0, pad, conta, qx = L / 2, qy = A / 2, atual = 0, f;
+	int video, usuario = 0, pad, pad2 = -1, conta, qx = L / 2, qy = A / 2, zx = 200, zy = 200, atual = 0, f, quem[4];
 	const uint64_t tam = 0x400000 * 2;
 	uint32_t fundo = 0xff1030f0; // azul (ARGB)
 
@@ -85,7 +88,7 @@ void principal(void) {
 	scePthreadCreate(&linha, 0, som, 0, "som");
 
 	for (;; quadro++) {
-		static Controle c;
+		static Controle c, d;
 		uint32_t *t = telas[atual], cor;
 		scePadReadState(pad, &c);
 		if (c.botoes & OPTIONS && fundo != 0xfff0d010) {
@@ -100,6 +103,19 @@ void principal(void) {
 		if (c.botoes & BAIXO || c.esq.y > 196) qy += 8;
 		qx = qx < 40 ? 40 : qx > L - 40 ? L - 40 : qx; qy = qy < 70 ? 70 : qy > A - 40 ? A - 40 : qy;
 		bloco(t, 0, 0, L, A, cor);
+		if (quadro % 30 == 0 && sceUserServiceGetLoginUserIdList(quem) == 0) {
+			if (quem[1] == -1) pad2 = -1;
+			else if (pad2 < 0) { pad2 = scePadOpen(quem[1], 0, 0, 0); if (pad2 < 0) pad2 = scePadGetHandle(quem[1], 0, 0); }
+		}
+		if (pad2 >= 0) {
+			scePadReadState(pad2, &d);
+			if (d.botoes & ESQUERDA || d.esq.x < 60) zx -= 8;
+			if (d.botoes & DIREITA || d.esq.x > 196) zx += 8;
+			if (d.botoes & CIMA || d.esq.y < 60) zy -= 8;
+			if (d.botoes & BAIXO || d.esq.y > 196) zy += 8;
+			zx = zx < 40 ? 40 : zx > L - 40 ? L - 40 : zx; zy = zy < 70 ? 70 : zy > A - 40 ? A - 40 : zy;
+			bloco(t, zx - 30, zy - 30, 60, 60, d.botoes & X ? 0xffe01020 : 0xff000000);
+		}
 		bloco(t, (int)(quadro * 6 % (L - 200)), 8, 200, 16, 0xffffffff);
 		bloco(t, qx - 30, qy - 30, 60, 60, 0xffffffff);
 		sceVideoOutSubmitFlip(video, atual, 1, quadro);

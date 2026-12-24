@@ -64,7 +64,7 @@ jobs:
           # o emulador leva junto as nossas mudanças e a licença (GPL-2.0)
           mkdir -p pronto/codigo-advanceretro && cp build/shadPS4.exe pronto/ && cp -r shadps4/LICENSES shadps4/LICENSE pronto/
           cp -r ar/{BASE,aplicar.py,src,README.md,LICENSE} pronto/codigo-advanceretro/
-          printf '{ "emu": "shadps4", "proto": 1, "base": "0.22.0", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
+          printf '{ "emu": "shadps4", "proto": 2, "base": "0.22.0", "commit": "%s", "codigo": "https://github.com/%s/tree/%s" }\n' "$(cat ar/BASE)" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > pronto/advanceretro-integrado.json
           cat pronto/advanceretro-integrado.json; ls -la pronto; sha256sum pronto/shadPS4.exe
       - uses: actions/upload-artifact@v4
         with: { name: AdvanceRetro-PS4, path: pronto, if-no-files-found: error }
@@ -147,6 +147,7 @@ jobs:
           roda geral ''
           roda teclas teclas
           roda pausado pausado
+          roda longe longe
           roda queda queda
           IGNORA=1 roda sem-texto pausado
           SAVES=1 roda com-saves pausado

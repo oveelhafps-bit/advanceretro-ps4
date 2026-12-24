@@ -13,6 +13,8 @@
 //   app → emulador: pause | resume | stop | show | hide | ping | screenshot | bounds X Y W H
 //                   | set volume 0..100 | set upscaler 0|1 (normal, FSR) | set sharpen 0..100 | set show_fps 0|1
 //                   | set cursor 0|1 (seta do mouse) | pads (lê de novo as teclas e os botões escolhidos)
+//                   | input JOGADOR BOTOES LX LY RX RY (quem joga de longe: 16 botões num número, alavancas 0..255 com o
+//                   centro em 128; sem resposta) | input JOGADOR off (saiu)
 //   emulador → app: JSON por linha: hello, state (com o código do jogo), perf, progress (abrindo o jogo), escape,
 //                   key (F1 a F12), restart (o jogo pediu para abrir de novo), ack, error, bye
 

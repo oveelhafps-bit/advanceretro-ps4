@@ -3,7 +3,7 @@
 // (grava o save); o quadrado branco anda com o direcional. Variáveis:
 //   SHADPS4 = o programa compilado; JOGO = pasta do "Teste do PS4"; SAIDA = pasta das fotos
 //   IGNORA, SAVES, PRIORIDADE = 1: abre como o app abre
-//   MODO = captura | teclas | pausado | queda | trancado (testes curtos)
+//   MODO = captura | longe | teclas | pausado | queda | trancado (testes curtos)
 // Linux: xvfb-run -a -s "-screen 0 1000x640x24" electron --no-sandbox teste/janela.cjs (pede imagemagick e xdotool)
 // Windows: electron teste\janela.cjs. O teste escreve na pasta "user" ao lado do programa: use uma cópia.
 const { app, BrowserWindow, nativeImage } = require('electron'); const { spawn, execFileSync } = require('child_process'); const fs = require('fs'), path = require('path');
@@ -59,7 +59,7 @@ app.whenReady().then(async () => {
   if (process.env.PRIORIDADE) os.setPriority(p.pid, os.constants.priority.PRIORITY_HIGH);
   let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
   const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
-  const h = await Promise.race([s.ready, sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'shadps4' && h.proto === 1, JSON.stringify(h));
+  const h = await Promise.race([s.ready, sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'shadps4' && h.proto === 2, JSON.stringify(h));
   if (MODO === 'trancado') {
     ok('jogo trancado: o motivo chega ao app', await ate(() => evs.find(e => e.ev === 'error' && e.cmd === 'aviso' && /trancado/.test(e.message)), 60000)); ok('e o programa fecha', await ate(() => saiu !== null, 20000), saiu);
     if (saiu === null) p.kill('SIGKILL'); console.log(ruins + ' falhas'); app.exit(ruins ? 1 : 0); return;
@@ -115,6 +115,19 @@ app.whenReady().then(async () => {
     c = await segurando('k', '3-k-trocado'); ok('K não é mais o X', !c.startsWith('vermelho'), c); c = await segurando('q', '4-q'); ok('Q agora é o X', c.startsWith('vermelho'), c);
     await segurando('Return', '5-salvando'); await sleep(1500); c = fundo('5-salvou'); ok('OPTIONS grava o save', /^(verde|amarelo)/.test(c), c);
     const n = evs.length; clica(2); ok('clique duplo vale F11', await ate(() => evs.slice(n).find(e => e.key === 'F11'), 3000));
+    ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu);
+  } else if (MODO === 'longe') {
+    // quem joga de longe: o jogador 1 mexe o quadrado branco; o 2 entra como outro usuário do console (quadrado preto)
+    const mede = (n, espera = 900) => sleep(espera).then(() => { const a = foto(n), i = nativeImage.createFromPath(a), L = i.getSize().width, b = i.toBitmap(); const acha = q => { let x = 0, y = 0, k = 0; for (let v = 90; v < 620; v += 3) for (let u = 5; u < 995; u += 3) { const o = (v * L + u) * 4; if (q(b[o + 2], b[o + 1], b[o])) { x += u; y += v; k++; } } return k > 60 ? { x: Math.round(x / k), y: Math.round(y / k) } : null; };
+      return { um: acha((r, g, z) => r > 230 && g > 230 && z > 230), dois: acha((r, g, z) => r < 12 && g < 12 && z < 12), x2: acha((r, g, z) => r > 190 && g < 60 && z < 70) }; });
+    const a = await mede('longe-0'); ok('começa só com o jogador 1', a.um && !a.dois, JSON.stringify(a));
+    raw('input 1 128 128 128 128 128'); await sleep(700); raw('input 1 0 128 128 128 128'); const b = await mede('longe-1'), b2 = await mede('longe-1b'); ok('jogador 1 anda para a direita e para', b.um && b.um.x > a.um.x + 40 && b2.um.x === b.um.x, JSON.stringify([b, b2]));
+    raw('input 1 0 128 0 128 128'); await sleep(500); raw('input 1 off'); const c1 = await mede('longe-2'); ok('alavanca do jogador 1 para cima', c1.um && c1.um.y < b.um.y - 30, JSON.stringify(c1));
+    raw('input 2 0 128 128 128 128'); const d = await mede('longe-3', 2500); ok('o jogador 2 entra', d.dois && d.um, JSON.stringify(d));
+    raw('input 2 1 128 128 128 128'); const e = await mede('longe-4'); ok('o ✕ dele', e.x2, JSON.stringify(e));
+    raw('input 2 0 255 255 128 128'); await sleep(600); raw('input 2 0 128 128 128 128'); const f = await mede('longe-5'); ok('ele anda na diagonal, e o jogador 1 não', f.dois && f.dois.x > d.dois.x + 30 && f.dois.y > d.dois.y + 30 && Math.abs(f.um.x - d.um.x) < 3, JSON.stringify(f));
+    raw('input 2 off'); const g = await mede('longe-6', 2500); ok('e sai', g.um && !g.dois, JSON.stringify(g));
+    for (const l of ['input 5 0 128 128 128 128', 'input 1 70000 128 128 128 128', 'input 1 0 300 0 0 0', 'input 1 0', 'input 2 nada']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
     ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu);
   } else if (MODO === 'pausado') {
     ok('pausa e esconde', (await ack('pause')) === 'ack' && (await ack('hide')) === 'ack'); await sleep(800);

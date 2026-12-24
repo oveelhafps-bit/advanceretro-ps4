@@ -7,8 +7,8 @@ AQUI=$(cd "$(dirname "$0")" && pwd); OO=$1; SAIDA=$2; T=$(mktemp -d); mkdir -p "
 faz() { n=$1; shift; for f in "$@"; do printf '.globl %s\n.type %s,@function\n%s: ret\n' $f $f $f; done > "$T/$n.s"; clang --target=x86_64-pc-freebsd12-elf -c "$T/$n.s" -o "$T/$n.o"; ld.lld -m elf_x86_64 -shared -soname $n.so "$T/$n.o" -o "$T/lib/$n.so"; }
 faz libkernel sceKernelAllocateDirectMemory sceKernelMapDirectMemory sceKernelGetDirectMemorySize sceKernelCreateEqueue sceKernelWaitEqueue sceKernelOpen sceKernelWrite sceKernelClose sceKernelUsleep scePthreadCreate
 faz libSceVideoOut sceVideoOutOpen sceVideoOutSetBufferAttribute sceVideoOutRegisterBuffers sceVideoOutSetFlipRate sceVideoOutAddFlipEvent sceVideoOutSubmitFlip
-faz libSceUserService sceUserServiceInitialize sceUserServiceGetInitialUser
-faz libScePad scePadInit scePadOpen scePadReadState
+faz libSceUserService sceUserServiceInitialize sceUserServiceGetInitialUser sceUserServiceGetLoginUserIdList
+faz libScePad scePadInit scePadOpen scePadReadState scePadGetHandle
 faz libSceAudioOut sceAudioOutInit sceAudioOutOpen sceAudioOutOutput
 clang --target=x86_64-pc-freebsd12-elf -O2 -fPIC -ffreestanding -fno-builtin -Wall -c "$AQUI/jogo.c" -o "$T/jogo.o"
 ld.lld -m elf_x86_64 -pie --script "$OO/tc/link.x" --eh-frame-hdr -e _start -L"$T/lib" -lkernel -lSceVideoOut -lSceUserService -lScePad -lSceAudioOut "$T/jogo.o" -o "$T/jogo.elf"

@@ -21,7 +21,7 @@ A base é o commit do shadPS4 em `BASE` (versão 0.22.0).
 
 ## O que o app controla com o jogo aberto
 
-Pausar, continuar, sair, captura, posição e tamanho, volume, filtro FSR, nitidez, FPS na tela, seta do mouse, teclas e botões. O shadPS4 não tem estados salvos nem muda a velocidade do jogo.
+Pausar, continuar, sair, captura, posição e tamanho, volume, filtro FSR, nitidez, FPS na tela, seta do mouse, teclas e botões, e os botões de quem joga de longe (o amigo ou o celular, jogadores 1 a 4). O shadPS4 não tem estados salvos nem muda a velocidade do jogo.
 
 ## Jogos
 

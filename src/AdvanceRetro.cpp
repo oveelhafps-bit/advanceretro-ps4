@@ -31,10 +31,13 @@
 #include "common/memory_patcher.h"
 #include "common/logging/log.h"
 #include "common/scm_rev.h"
+#include "common/singleton.h"
 #include "core/debug_state.h"
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/audio/audioout.h"
+#include "core/user_settings.h"
+#include "input/controller.h"
 #include "input/input_handler.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -56,7 +59,7 @@ extern std::unique_ptr<Vulkan::Presenter> presenter;
 namespace
 {
 	constexpr size_t MAX_LINE = 4096;
-	constexpr int PROTOCOL_VERSION = 1; // do canal do PS4 (o "emu" do hello diz de quem é)
+	constexpr int PROTOCOL_VERSION = 2; // do canal do PS4 (o "emu" do hello diz de quem é)
 
 	// ---------------------------------------------------------------------------------------------------------------
 	// Canal local: o app é o servidor, nós somos o cliente. Leitura numa thread própria, escrita de qualquer thread.
@@ -655,6 +658,68 @@ namespace
 		{"cursor", 0, 1, [](int v) { s_state.hide_cursor = v == 0; ApplyCursor(); }},
 	};
 
+	// "input": botões de quem está jogando de longe (o amigo ou o celular). Vem o estado inteiro; só o que mudou mexe no
+	// controle, para não atrapalhar quem está com as mãos no PC. O jogador que não existia entra como mais um usuário do console
+	struct RemotePad
+	{
+		bool on = false, joined = false;
+		int mask = 0;
+		int axes[4] = {128, 128, 128, 128};
+	};
+	RemotePad s_remote[4];
+
+	bool RemoteInput(int player, bool on, int mask, const int (&axes)[4])
+	{
+		using Button = Libraries::Pad::OrbisPadButtonDataOffset;
+		// na ordem do protocolo: ✕ □ SELECT START ↑ ↓ ← → ○ △ L1 R1 L2 R2 L3 R3 (o SELECT é o painel de toque apertado)
+		static constexpr Button BUTTONS[16] = {Button::Cross, Button::Square, Button::TouchPad, Button::Options, Button::Up, Button::Down,
+			Button::Left, Button::Right, Button::Circle, Button::Triangle, Button::L1, Button::R1, Button::L2, Button::R2, Button::L3, Button::R3};
+		static constexpr Input::Axis AXES[4] = {Input::Axis::LeftX, Input::Axis::LeftY, Input::Axis::RightX, Input::Axis::RightY};
+		RemotePad& r = s_remote[player - 1];
+		auto& controllers = *Common::Singleton<Input::GameControllers>::Instance();
+		auto* pad = controllers[player - 1];
+		if (!on && !r.on)
+			return true;
+		if (on && pad->user_id == -1)
+		{
+			User* user = UserManagement.GetUserByPlayerIndex(player);
+			if (!user)
+				return false;
+			pad->user_id = user->user_id;
+			pad->ConnectController(nullptr);
+			UserManagement.LoginUser(user, player);
+			r = {};
+			r.joined = true;
+		}
+		r.on = on;
+		for (int i = 0; i < 16; i++)
+		{
+			const bool now = (mask >> i) & 1, before = (r.mask >> i) & 1;
+			if (now == before)
+				continue;
+			pad->Button(BUTTONS[i], now);
+			if (BUTTONS[i] == Button::L2 || BUTTONS[i] == Button::R2)
+				pad->Axis(BUTTONS[i] == Button::L2 ? Input::Axis::TriggerLeft : Input::Axis::TriggerRight, now ? 255 : 0, false);
+		}
+		for (int i = 0; i < 4; i++)
+		{
+			if (axes[i] != r.axes[i])
+				pad->Axis(AXES[i], axes[i], false);
+			r.axes[i] = axes[i];
+		}
+		r.mask = mask;
+		// saiu: o usuário que entrou só para ele também sai (a não ser que alguém tenha ligado um controle no lugar)
+		if (!on && r.joined && !pad->m_sdl_gamepad)
+		{
+			UserManagement.LogoutUser(UserManagement.GetUserByID(pad->user_id));
+			pad->DisconnectController();
+			pad->user_id = -1;
+		}
+		if (!on)
+			r = {};
+		return true;
+	}
+
 	void HandleCommand(const std::string& line)
 	{
 		const std::vector<std::string_view> w = SplitWords(line);
@@ -712,6 +777,22 @@ namespace
 		{
 			Input::ParseInputConfig(MemoryPatcher::g_game_serial);
 			SendAck(cmd);
+		}
+		else if ((n == 7 || (n == 3 && w[2] == "off")) && cmd == "input")
+		{
+			// sem "ack": chegam dezenas por segundo
+			const auto player = ParseInt(w[1], 1, 4);
+			const auto mask = n == 3 ? std::optional<int>(0) : ParseInt(w[2], 0, 65535);
+			int axes[4] = {128, 128, 128, 128};
+			bool ok = player && mask;
+			for (size_t i = 3; ok && i < n; i++)
+			{
+				const auto v = ParseInt(w[i], 0, 255);
+				ok = v.has_value();
+				axes[i - 3] = v.value_or(128);
+			}
+			if (!ok || !RemoteInput(*player, n == 7, *mask, axes))
+				SendError(cmd, "botões inválidos");
 		}
 		else if (n == 1 && cmd == "screenshot")
 		{
