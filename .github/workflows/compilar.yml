@@ -94,3 +94,54 @@ jobs:
         with: { name: linux, path: build/shadps4, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
         with: { name: Teste-do-PS4, path: jogo, if-no-files-found: error }
+
+  testar:
+    name: Testar no Windows
+    needs: [windows, linux]
+    if: ${{ !cancelled() && ((needs.windows.result == 'success' && needs.linux.result == 'success') || inputs.compilacao) }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ar }
+      - name: Windows em português do Brasil
+        shell: pwsh
+        run: |
+          Set-Culture pt-BR
+          Set-WinHomeLocation -GeoId 32
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: AdvanceRetro-PS4, path: emulador, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: Teste-do-PS4, path: jogo, run-id: "${{ inputs.compilacao || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Electron e vídeo por software
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir el && (cd el && npm init -y > /dev/null && npm i --no-audit --no-fund electron@44.9.3 && node node_modules/electron/install.js)
+          # a máquina não tem placa de vídeo: Vulkan pelo processador (lavapipe, do Mesa) e o carregador oficial. Só no teste
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa && 7z x -y -omesa mesa/*.7z x64 > /dev/null && ls mesa/x64 | grep -i lvp
+          curl -sSfL -o vk.zip https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip && 7z x -y -ovk vk.zip > /dev/null
+          cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
+          objdump -p emulador/shadPS4.exe 2>/dev/null | grep 'DLL Name' || true
+      - name: Testar
+        run: |
+          falhou=0
+          roda() { # nome, modo
+            cp -r emulador "copia-$1"; echo "== $1"
+            SHADPS4="$(cygpath -w "$PWD/copia-$1/shadPS4.exe")" JOGO="$(cygpath -w "$PWD/jogo")" SAIDA="$(cygpath -w "$PWD/saida/$1")" MODO=$2 timeout 420 el/node_modules/electron/dist/electron.exe ar/teste/janela.cjs || falhou=1
+            mkdir -p "saida/$1"; cp -r "copia-$1"/user/log "saida/$1/" 2>/dev/null || true; cp "copia-$1"/user/config.json "saida/$1/" 2>/dev/null || true
+            taskkill //F //IM shadPS4.exe > /dev/null 2>&1 || true
+          }
+          roda geral ''
+          roda teclas teclas
+          roda pausado pausado
+          roda queda queda
+          roda trancado trancado
+          exit $falhou
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: resultado-do-teste, path: saida }

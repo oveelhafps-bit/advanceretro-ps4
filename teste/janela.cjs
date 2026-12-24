@@ -1,0 +1,111 @@
+// O emulador compilado, com o modo integrado, dentro de uma janela do Electron, sem placa de vídeo. O "jogo" é o programa
+// livre de teste/jogo ("Teste do PS4"): azul = sem save, verde = achou o save, vermelho = X apertado, amarelo = OPTIONS
+// (grava o save); o quadrado branco anda com o direcional. Variáveis:
+//   SHADPS4 = o programa compilado; JOGO = pasta do "Teste do PS4"; SAIDA = pasta das fotos
+//   MODO = teclas | pausado | queda | trancado (testes curtos)
+// Linux: xvfb-run -a -s "-screen 0 1000x640x24" electron --no-sandbox teste/janela.cjs (pede imagemagick e xdotool)
+// Windows: electron teste\janela.cjs. O teste escreve na pasta "user" ao lado do programa: use uma cópia.
+const { app, BrowserWindow, nativeImage } = require('electron'); const { spawn, execFileSync } = require('child_process'); const fs = require('fs'), path = require('path');
+const net = require('net'), os = require('os'), crypto = require('crypto');
+const WIN = process.platform === 'win32';
+
+// o lado do app no canal: uma conexão só, e a primeira linha tem de ser o "hello" com a senha certa
+function createSession({ onEvent, onClose }) {
+  const id = crypto.randomUUID(), token = crypto.randomBytes(24).toString('hex'), address = WIN ? `\\\\.\\pipe\\advanceretro-${id}` : path.join(os.tmpdir(), `advanceretro-${id}.sock`);
+  let sock = null, pronto = false, oi; const ready = new Promise(r => { oi = r; });
+  const srv = net.createServer(s => {
+    if (sock) return s.destroy(); sock = s; s.setEncoding('utf8'); let b = '';
+    s.on('data', d => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const e = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); if (pronto) onEvent(e); else if (e.ev === 'hello' && e.token === token) { pronto = true; delete e.token; oi(e); } else s.destroy(); } });
+    s.on('error', () => {}); s.on('close', () => { pronto = false; onClose('desconectou'); });
+  }); srv.listen(address);
+  return { address, token, ready, raw: l => { if (pronto) sock.write(l + '\n'); }, close: () => { if (sock) sock.destroy(); srv.close(); } };
+}
+const { SHADPS4, JOGO, MODO } = process.env, SAIDA = process.env.SAIDA || path.join(os.tmpdir(), 'ar-ps4'), PASTA = path.dirname(SHADPS4), USER = path.join(PASTA, 'user');
+const sleep = ms => new Promise(r => setTimeout(r, ms)), ps = c => execFileSync('powershell', ['-NoProfile', '-Command', c], { timeout: 60000 });
+const foto = n => {
+  const arq = path.join(SAIDA, n + '.png');
+  if (!WIN) { execFileSync('import', ['-window', 'root', arq]); return arq; }
+  try { ps(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${arq}')`); } catch { console.log('    sem foto', n); }
+  return arq;
+};
+// cor de um ponto da tela: r,g,b
+function cor(arq, x, y) { const i = nativeImage.createFromPath(arq), L = i.getSize().width; if (!L) return [0, 0, 0]; const b = i.toBitmap(), k = (y * L + x) * 4; return [b[k + 2], b[k + 1], b[k]]; }
+const nomeCor = ([r, g, b]) => (r > 150 && g > 120 && b < 110 ? 'amarelo' : r > 120 && g < 100 && b < 100 ? 'vermelho' : b > 90 && b > r + 30 && b > g + 20 ? 'azul' : g > 80 && g > r + 30 && g > b + 20 ? 'verde' : 'outra') + ` (${r},${g},${b})`;
+const janelas = pai => {
+  if (!WIN) return;
+  try {
+    console.log(ps(`Add-Type -TypeDefinition 'using System; using System.Text; using System.Runtime.InteropServices; public class J { public delegate bool F(IntPtr h, IntPtr l); [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, F f, IntPtr l); [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); public struct R { public int a, b, c, d; } [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r); [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i); public static void V(IntPtr p) { EnumChildWindows(p, (h, l) => { var s = new StringBuilder(200); GetClassName(h, s, 200); R r; GetWindowRect(h, out r); Console.WriteLine("    janela " + h + " " + s + " visivel=" + IsWindowVisible(h) + " " + r.a + "," + r.b + "," + r.c + "," + r.d + " estilo=" + GetWindowLong(h, -16).ToString("x")); return true; }, IntPtr.Zero); } }'; [J]::V([IntPtr]${pai})`).toString().trimEnd());
+  } catch { console.log('    sem lista de janelas'); }
+};
+const evs = []; let ruins = 0; const ok = (n, c, i = '') => { if (!c) ruins++; console.log((c ? 'OK    ' : 'FALHA ') + n + (i !== '' ? ' :: ' + i : '')); };
+const ate = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await f(); if (r) return r; await sleep(150); } return null; };
+if (!process.env.COM_PLACA) app.disableHardwareAcceleration();
+process.on('unhandledRejection', e => { console.log('FALHA', e && e.stack || e); app.exit(1); });
+app.whenReady().then(async () => {
+  fs.mkdirSync(SAIDA, { recursive: true }); fs.mkdirSync(path.join(USER, 'input_config'), { recursive: true });
+  // o mesmo que o app escreve antes de cada jogo
+  if (!fs.existsSync(path.join(USER, 'config.json'))) fs.writeFileSync(path.join(USER, 'config.json'), JSON.stringify({ General: { console_language: 17, volume_slider: 40, show_splash: false }, Network: { enable_upnp: false }, Input: { background_controller_input: true, use_unified_input_config: true }, GPU: { full_screen: false, fsr_enabled: false } }));
+  const BOT = path.join(USER, 'input_config', 'default.ini'), teclas = x => fs.writeFileSync(BOT, `cross = ${x}\noptions = enter\npad_right = right\npad_left = left\naxis_left_x_plus = d\ncross = cross\naxis_left_x = axis_left_x\n`); teclas('k');
+  const w = new BrowserWindow({ x: 0, y: 0, width: 1000, height: 640, frame: false }); await w.loadURL('data:text/html,<body style="background:%23805030;color:white;font:20px sans-serif">Barra do app</body>');
+  const s = createSession({ onEvent: e => { evs.push(e); if (e.ev !== 'perf' && e.ev !== 'ack') console.log('   ', JSON.stringify(e)); }, onClose: r => console.log('    canal fechou', r) });
+  const parent = w.getNativeWindowHandle().readUInt32LE(0); console.log('janela', parent, s.address);
+  let jogo = path.join(JOGO, 'eboot.bin');
+  if (MODO === 'trancado') { const d = path.join(SAIDA, 'trancado'); fs.mkdirSync(d, { recursive: true }); jogo = path.join(d, 'eboot.bin'); fs.writeFileSync(jogo, crypto.randomBytes(5000)); }
+  const p = spawn(SHADPS4, ['--ar-ipc', s.address, ...(process.env.SOLTO ? [] : ['--ar-parent', String(parent)]), '--game', jogo],
+    { cwd: PASTA, env: { ...process.env, AR_IPC_TOKEN: s.token, SDL_VIDEODRIVER: WIN ? 'windows' : 'x11' }, stdio: ['ignore', fs.openSync(path.join(SAIDA, 'saida.txt'), 'w'), fs.openSync(path.join(SAIDA, 'erros.txt'), 'w')] });
+  let saiu = null; p.on('exit', (c, g) => { saiu = [c, g].join(); console.log('    saiu', saiu); });
+  const raw = l => s.raw(l), ack = async l => { const n = evs.length; raw(l); const c = l.split(' ')[0]; const r = await ate(() => evs.slice(n).find(e => (e.ev === 'ack' || e.ev === 'error') && e.cmd === c)); return r ? r.ev + (r.message ? ':' + r.message : '') : 'nada'; };
+  const h = await Promise.race([s.ready, sleep(60000).then(() => 'tempo')]); ok('hello', h && h.emu === 'shadps4' && h.proto === 1, JSON.stringify(h));
+  if (MODO === 'trancado') {
+    ok('jogo trancado: o motivo chega ao app', await ate(() => evs.find(e => e.ev === 'error' && e.cmd === 'aviso' && /trancado/.test(e.message)), 60000)); ok('e o programa fecha', await ate(() => saiu !== null, 20000), saiu);
+    if (saiu === null) p.kill('SIGKILL'); console.log(ruins + ' falhas'); app.exit(ruins ? 1 : 0); return;
+  }
+  // tecla do sistema na janela do jogo, como uma pessoa. segura = quantos ms apertada
+  const VK = { Escape: 27, F3: 114, F11: 122, k: 75, q: 81, Return: 13, Right: 39 };
+  const tecla = (k, segura = 60) => {
+    if (WIN) return ps(`Add-Type -Name U -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);'; $s=[byte][M.U]::MapVirtualKey(${VK[k]},0); $e=${k === 'Right' ? 1 : 0}; [M.U]::keybd_event(${VK[k]},$s,$e,[UIntPtr]::Zero); Start-Sleep -Milliseconds ${segura}; [M.U]::keybd_event(${VK[k]},$s,$e+2,[UIntPtr]::Zero)`);
+    for (const j of execFileSync('xdotool', ['search', '--pid', String(p.pid)]).toString().trim().split('\n')) { try { execFileSync('xdotool', ['windowfocus', j], { stdio: 'ignore' }); } catch {} }
+    execFileSync('xdotool', ['keydown', k, 'sleep', String(segura / 1000), 'keyup', k]);
+  };
+  const clica = n => (WIN ? ps(`Add-Type -Name U -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'; [M.U]::SetCursorPos(500,300); ${Array(n).fill('[M.U]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M.U]::mouse_event(4,0,0,0,[UIntPtr]::Zero);').join(' Start-Sleep -Milliseconds 90; ')}`)
+    : execFileSync('xdotool', ['mousemove', '500', '300', 'click', '--repeat', String(n), '--delay', '80', '1']));
+  // fundo do jogo: um ponto perto do canto de baixo, longe do quadrado e da barra
+  const fundo = (n, x = 60, y = 600) => nomeCor(cor(foto(n), x, y));
+
+  ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000));
+  ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.fps > 1), 180000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await ack('show'); await sleep(2000);
+  let c = fundo('1-jogo'); ok('imagem do jogo na janela', /^(azul|verde)/.test(c), c); janelas(parent); ok('código do jogo', evs.some(e => e.game === 'ADVR00001'));
+  if (MODO === 'teclas') {
+    clica(1); await sleep(800);
+    for (const [k, f] of [['Escape', e => e.ev === 'escape'], ['F3', e => e.key === 'F3'], ['F11', e => e.key === 'F11']]) { const n = evs.length; tecla(k); ok('tecla ' + k + ' chega ao app', await ate(() => evs.slice(n).find(f), 3000)); }
+    // a foto sai com a tecla ainda apertada
+    const segurando = async (k, n) => { if (WIN) { const t = spawn('powershell', ['-NoProfile', '-Command', `Add-Type -Name U -Namespace M -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t);'; $s=[byte][M.U]::MapVirtualKey(${VK[k]},0); [M.U]::keybd_event(${VK[k]},$s,0,[UIntPtr]::Zero); Start-Sleep 9; [M.U]::keybd_event(${VK[k]},$s,2,[UIntPtr]::Zero)`]); await sleep(4000); const r = fundo(n); await new Promise(x => t.on('exit', x)); return r; }
+      execFileSync('xdotool', ['keydown', k]); await sleep(1500); const r = fundo(n); execFileSync('xdotool', ['keyup', k]); return r; };
+    c = await segurando('k', '2-k'); ok('K é o X do jogo', c.startsWith('vermelho'), c);
+    teclas('q'); ok('troca as teclas na hora', (await ack('pads')) === 'ack'); await sleep(500);
+    c = await segurando('k', '3-k-trocado'); ok('K não é mais o X', !c.startsWith('vermelho'), c); c = await segurando('q', '4-q'); ok('Q agora é o X', c.startsWith('vermelho'), c);
+    tecla('Return', 400); await sleep(2500); c = fundo('5-salvou'); ok('OPTIONS grava o save', /^(verde|amarelo)/.test(c), c);
+    const n = evs.length; clica(2); ok('clique duplo vale F11', await ate(() => evs.slice(n).find(e => e.key === 'F11'), 3000));
+    ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu);
+  } else if (MODO === 'pausado') {
+    ok('pausa e esconde', (await ack('pause')) === 'ack' && (await ack('hide')) === 'ack'); await sleep(800);
+    ok('sai pausado', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu);
+  } else if (MODO === 'queda') { s.close(); ok('app caiu: o emulador fecha sozinho', await ate(() => saiu !== null, 20000), saiu); }
+  else if (saiu === null) {
+    for (let i = 0; i < 5; i++) { // várias vezes: parar no meio de qualquer coisa não pode travar
+      const n = evs.length; ok('pausa ' + (i + 1), (await ack('pause')) === 'ack' && await ate(() => evs.slice(n).find(e => e.state === 'paused'))); await sleep(300);
+      const m = evs.length; ok('continua ' + (i + 1), (await ack('resume')) === 'ack' && await ate(() => evs.slice(m).find(e => e.ev === 'perf' && e.fps > 1), 15000));
+    }
+    ok('pausa e esconde', (await ack('pause')) === 'ack' && (await ack('hide')) === 'ack'); await sleep(700); c = fundo('2-escondido'); ok('escondido: aparece o app', c.startsWith('outra'), c);
+    ok('volta', (await ack('show')) === 'ack' && (await ack('resume')) === 'ack'); await sleep(1500); c = fundo('3-volta'); ok('o jogo voltou', /^(azul|verde)/.test(c), c);
+    ok('muda de tamanho', (await ack('bounds 100 100 640 400')) === 'ack'); await sleep(2500); c = fundo('4-tamanho', 130, 465); ok('jogo no lugar novo', /^(azul|verde)/.test(c), c); c = nomeCor(cor(path.join(SAIDA, '4-tamanho.png'), 60, 600)); ok('app em volta', c.startsWith('outra'), c);
+    for (const l of ['set volume 30', 'set volume 100', 'set upscaler 1', 'set sharpen 80', 'set sharpen 0', 'set upscaler 0', 'set show_fps 1', 'set show_fps 0', 'set cursor 0', 'set cursor 1', 'ping', 'pads']) { const r = await ack(l); ok(l, r === 'ack', r); }
+    for (const l of ['set scale 2', 'set volume 101', 'set nada 1', 'reset', 'xyz', 'bounds a b c d']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
+    const dir = path.join(USER, 'captures'), lista = () => { try { return fs.readdirSync(dir, { recursive: true }).map(String).filter(n => /\.(png|jpg)$/i.test(n)); } catch { return []; } };
+    ok('captura', (await ack('screenshot')) === 'ack' && await ate(() => lista().length, 15000), lista().join()); await sleep(1500);
+    for (const n of lista()) fs.copyFileSync(path.join(dir, n), path.join(SAIDA, 'captura-' + path.basename(n)));
+    ok('continua com quadros', await ate(() => evs.slice(-4).find(e => e.ev === 'perf' && e.fps > 1), 9000));
+    ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu); ok('despediu-se', evs.some(e => e.ev === 'bye'));
+  }
+  if (saiu === null) p.kill('SIGKILL'); console.log(ruins + ' falhas'); app.exit(ruins ? 1 : 0);
+});
