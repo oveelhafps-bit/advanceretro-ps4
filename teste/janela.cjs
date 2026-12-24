@@ -3,7 +3,7 @@
 // (grava o save); o quadrado branco anda com o direcional. Variáveis:
 //   SHADPS4 = o programa compilado; JOGO = pasta do "Teste do PS4"; SAIDA = pasta das fotos
 //   IGNORA, SAVES, PRIORIDADE = 1: abre como o app abre
-//   MODO = teclas | pausado | queda | trancado (testes curtos)
+//   MODO = captura | teclas | pausado | queda | trancado (testes curtos)
 // Linux: xvfb-run -a -s "-screen 0 1000x640x24" electron --no-sandbox teste/janela.cjs (pede imagemagick e xdotool)
 // Windows: electron teste\janela.cjs. O teste escreve na pasta "user" ao lado do programa: use uma cópia.
 const { app, BrowserWindow, nativeImage } = require('electron'); const { spawn, execFileSync } = require('child_process'); const fs = require('fs'), path = require('path');
@@ -79,7 +79,30 @@ app.whenReady().then(async () => {
   ok('bounds', (await ack('bounds 0 60 1000 580')) === 'ack'); ok('jogo rodando', await ate(() => evs.find(e => e.ev === 'state' && e.state === 'running'), 60000));
   ok('quadros', await ate(() => evs.find(e => e.ev === 'perf' && e.fps > 1), 180000), JSON.stringify(evs.filter(e => e.ev === 'perf').slice(-1)[0])); await ack('show'); await sleep(2000);
   let c = fundo('1-jogo'); ok('imagem do jogo na janela', /^(azul|verde)/.test(c), c); janelas(parent); ok('código do jogo', evs.some(e => e.game === 'ADVR00001'));
-  if (MODO === 'teclas') {
+  if (MODO === 'captura') {
+    const { desktopCapturer, session } = require('electron');
+    // outro programa tocando outra nota (1000 Hz): não pode aparecer no som do jogo (436 Hz)
+    const wav = path.join(SAIDA, 'outro.wav'), N = 48000 * 40, b = Buffer.alloc(44 + N * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + N * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(N * 2, 40);
+    for (let i = 0; i < N; i++) b.writeInt16LE(Math.round(9000 * Math.sin(2 * Math.PI * 1000 * i / 48000)), 44 + i * 2); fs.writeFileSync(wav, b);
+    const outro = spawn('powershell', ['-NoProfile', '-Command', `(New-Object Media.SoundPlayer '${wav}').PlaySync()`]);
+    const som = async (pid, nome) => { const g = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'som.ps1'), String(pid)]), ps = []; let err = '', t1 = 0; const t0 = Date.now(); g.stdout.on('data', d => { t1 = t1 || Date.now(); ps.push(d); }); g.stderr.on('data', d => { err += d; });
+      await ate(() => Buffer.concat(ps).length > 48000 * 4 * 3, 30000); g.kill(); const x = Buffer.concat(ps).subarray(-48000 * 4 * 2), n = x.length >> 2, nota = f => { let r = 0, m = 0; for (let i = 0; i < n; i++) { const v = x.readInt16LE(i * 4); r += v * Math.cos(2 * Math.PI * f * i / 48000); m += v * Math.sin(2 * Math.PI * f * i / 48000); } return Math.round(2 * Math.hypot(r, m) / (n || 1)); };
+      const r = { nome, bytes: Buffer.concat(ps).length, demorou: t1 - t0, n436: nota(48000 / 110), n1000: nota(1000), err: err.trim().slice(0, 600) }; console.log('    som', JSON.stringify(r)); return r; };
+    const a1 = await som(p.pid, 'emulador'); ok('som do jogo', a1.n436 > 100, a1.n436); ok('sem o som de outro programa', a1.bytes > 0 && a1.n1000 < 20, a1.n1000);
+    const a2 = await som(outro.pid, 'outro'); ok('o outro programa estava tocando', a2.n1000 > 100, a2.n1000); outro.kill();
+    // imagem
+    const id = w.getMediaSourceId(), fontes = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }); console.log('    janela do app', id, 'na lista:', fontes.some(f => f.id === id), fontes.map(f => f.id + ' ' + f.name).join(' | '));
+    session.defaultSession.setDisplayMediaRequestHandler((req, cb) => cb({ video: { id, name: 'app' } }));
+    await w.loadURL('https://localhost.invalid/').catch(() => {}); const html = path.join(SAIDA, 'c.html'); fs.writeFileSync(html, '<body style="background:#707070;color:white">Barra do app</body>'); await w.loadFile(html); await ack('show'); await sleep(1500);
+    const r = await w.webContents.executeJavaScript(`(async () => { try { const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60 }, audio: false }); const v = document.createElement('video'); v.muted = true; v.srcObject = s; await v.play(); await new Promise(r => setTimeout(r, 2500));
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const g = c.getContext('2d'); const pega = () => { g.drawImage(v, 0, 0); return [[60, 600], [500, 300], [500, 20]].map(([x, y]) => [...g.getImageData(x, y, 1, 1).data].slice(0, 3)); }; const cores = pega();
+      let n = 0; const t = performance.now(); await new Promise(r => { const f = () => { n++; performance.now() - t < 3000 ? v.requestVideoFrameCallback(f) : r(); }; v.requestVideoFrameCallback(f); setTimeout(r, 4000); });
+      const barra = []; for (let i = 0; i < 6; i++) { g.drawImage(v, 0, 0); const l = g.getImageData(0, 85, c.width, 1).data; let x = -1; for (let k = 0; k < c.width; k++) if (l[k * 4] > 230) { x = k; break; } barra.push(x); await new Promise(r => setTimeout(r, 150)); }
+      return { w: v.videoWidth, h: v.videoHeight, cores, fps: Math.round(n / 3), barra, foto: c.toDataURL('image/jpeg', .8), ajustes: s.getVideoTracks()[0].getSettings() }; } catch (e) { return { erro: e.name + ' ' + e.message }; } })()`, true);
+    if (r.foto) { fs.writeFileSync(path.join(SAIDA, 'capturado.jpg'), Buffer.from(r.foto.split(',')[1], 'base64')); delete r.foto; } console.log('    imagem', JSON.stringify(r)); foto('captura-tela');
+    ok('a captura mostra o jogo', r.cores && nomeCor(r.cores[0]).startsWith('azul') && r.cores[1].every(v => v > 230), JSON.stringify(r.cores)); ok('e ele se mexe', r.barra && new Set(r.barra).size > 2, JSON.stringify(r.barra));
+    ok('sai', (await ack('stop')) === 'ack' && await ate(() => saiu !== null, 20000), saiu);
+  } else if (MODO === 'teclas') {
     clica(1); await sleep(800);
     for (const [k, f] of [['Escape', e => e.ev === 'escape'], ['F3', e => e.key === 'F3'], ['F11', e => e.key === 'F11']]) { const n = evs.length; tecla(k); ok('tecla ' + k + ' chega ao app', await ate(() => evs.slice(n).find(f), 3000)); }
     // a foto sai com a tecla ainda apertada. O PowerShell roda solto: com a janela do app parada à espera dele, o Windows

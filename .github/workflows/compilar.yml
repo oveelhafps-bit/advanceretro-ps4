@@ -8,6 +8,9 @@ on:
       compilacao:
         description: Só testar o emulador de uma compilação que já terminou (número da execução)
         default: ''
+      so:
+        description: Só este teste (por exemplo, captura)
+        default: ''
   push:
     branches: [principal]
     paths: [BASE, aplicar.py, "src/**", "teste/**", ".github/workflows/compilar.yml"]
@@ -127,7 +130,11 @@ jobs:
           cp "$(find vk -path '*x64*' -name vulkan-1.dll | head -1)" /c/Windows/System32/
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$PWD/mesa/x64/lvp_icd.x86_64.json")" //t REG_DWORD //d 0 //f
           objdump -p emulador/shadPS4.exe 2>/dev/null | grep 'DLL Name' || true
+      - name: Placa de som de mentira
+        if: ${{ inputs.so == 'captura' }}
+        uses: LABSN/sound-ci-helpers@v1
       - name: Testar
+        env: { SO: "${{ inputs.so }}" }
         run: |
           falhou=0
           roda() { # nome, modo
@@ -136,6 +143,7 @@ jobs:
             mkdir -p "saida/$1"; cp -r "copia-$1"/user/log "saida/$1/" 2>/dev/null || true; cp "copia-$1"/user/config.json "saida/$1/" 2>/dev/null || true
             taskkill //F //IM shadPS4.exe > /dev/null 2>&1 || true
           }
+          if [ -n "$SO" ]; then roda "$SO" "$SO"; COM_PLACA=1 roda "$SO-placa" "$SO"; exit $falhou; fi
           roda geral ''
           roda teclas teclas
           roda pausado pausado
