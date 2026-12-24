@@ -28,7 +28,7 @@
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_video.h>
 
-#include "common/elf_info.h"
+#include "common/memory_patcher.h"
 #include "common/logging/log.h"
 #include "common/scm_rev.h"
 #include "core/debug_state.h"
@@ -357,9 +357,7 @@ namespace
 	void SendState(const char* state)
 	{
 		// só o código do jogo (ex.: CUSA00001); qualquer outra coisa vai vazia
-		std::string id;
-		if (Common::ElfInfo::Instance().initialized)
-			id = Common::ElfInfo::Instance().GameSerial();
+		std::string id = MemoryPatcher::g_game_serial;
 		if (id.size() > 16 || !std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }))
 			id.clear();
 		Send(std::string("{\"ev\":\"state\",\"state\":\"") + state + "\",\"game\":" + JsonString(id) + "}");
@@ -712,7 +710,7 @@ namespace
 		}
 		else if (n == 1 && cmd == "pads")
 		{
-			Input::ParseInputConfig(std::string(Common::ElfInfo::Instance().GameSerial()));
+			Input::ParseInputConfig(MemoryPatcher::g_game_serial);
 			SendAck(cmd);
 		}
 		else if (n == 1 && cmd == "screenshot")
