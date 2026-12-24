@@ -46,7 +46,7 @@ app.whenReady().then(async () => {
   // o mesmo que o app escreve antes de cada jogo
   if (!fs.existsSync(path.join(USER, 'config.json'))) fs.writeFileSync(path.join(USER, 'config.json'), JSON.stringify({ General: { console_language: 17, volume_slider: 40, show_splash: false }, Network: { enable_upnp: false }, Input: { background_controller_input: true, use_unified_input_config: true }, GPU: { full_screen: false, fsr_enabled: false } }));
   const BOT = path.join(USER, 'input_config', 'default.ini'), teclas = x => fs.writeFileSync(BOT, `cross = ${x}\noptions = enter\npad_right = right\npad_left = left\naxis_left_x_plus = d\ncross = cross\naxis_left_x = axis_left_x\n`); teclas('k');
-  const w = new BrowserWindow({ x: 0, y: 0, width: 1000, height: 640, frame: false }); await w.loadURL('data:text/html,<body style="background:%23805030;color:white;font:20px sans-serif">Barra do app</body>');
+  const w = new BrowserWindow({ x: 0, y: 0, width: 1000, height: 640, frame: false }); await w.loadURL('data:text/html,<body style="background:%23707070;color:white;font:20px sans-serif">Barra do app</body>');
   const s = createSession({ onEvent: e => { evs.push(e); if (e.ev !== 'perf' && e.ev !== 'ack') console.log('   ', JSON.stringify(e)); }, onClose: r => console.log('    canal fechou', r) });
   const parent = w.getNativeWindowHandle().readUInt32LE(0); console.log('janela', parent, s.address);
   let jogo = path.join(JOGO, 'eboot.bin');
@@ -101,7 +101,7 @@ app.whenReady().then(async () => {
     ok('muda de tamanho', (await ack('bounds 100 100 640 400')) === 'ack'); await sleep(2500); c = fundo('4-tamanho', 130, 465); ok('jogo no lugar novo', /^(azul|verde)/.test(c), c); c = nomeCor(cor(path.join(SAIDA, '4-tamanho.png'), 60, 600)); ok('app em volta', c.startsWith('outra'), c);
     for (const l of ['set volume 30', 'set volume 100', 'set upscaler 1', 'set sharpen 80', 'set sharpen 0', 'set upscaler 0', 'set show_fps 1', 'set show_fps 0', 'set cursor 0', 'set cursor 1', 'ping', 'pads']) { const r = await ack(l); ok(l, r === 'ack', r); }
     for (const l of ['set scale 2', 'set volume 101', 'set nada 1', 'reset', 'xyz', 'bounds a b c d']) { const r = await ack(l); ok('recusa ' + l, r.startsWith('error'), r); }
-    const dir = path.join(USER, 'captures'), lista = () => { try { return fs.readdirSync(dir, { recursive: true }).map(String).filter(n => /\.(png|jpg)$/i.test(n)); } catch { return []; } };
+    const dir = path.join(USER, 'screenshots'), lista = () => { try { return fs.readdirSync(dir, { recursive: true }).map(String).filter(n => /\.(png|jpg)$/i.test(n)); } catch { return []; } };
     ok('captura', (await ack('screenshot')) === 'ack' && await ate(() => lista().length, 15000), lista().join()); await sleep(1500);
     for (const n of lista()) fs.copyFileSync(path.join(dir, n), path.join(SAIDA, 'captura-' + path.basename(n)));
     ok('continua com quadros', await ate(() => evs.slice(-4).find(e => e.ev === 'perf' && e.fps > 1), 9000));
